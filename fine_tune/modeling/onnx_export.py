@@ -216,7 +216,7 @@ class ONNXModelInference:
         result = self.session.run([self.output_name], {self.input_name: input_data})
         return result[0]
 
-    def predict_proba(self, input_data: np.ndarray, temperature: float = 2.0, epsilon: float = 1e-8) -> np.ndarray:
+    def predict_proba(self, input_data: np.ndarray, temperature: float = 1.5, epsilon: float = 1e-3) -> np.ndarray:
         """Возвращает вероятности классов с температурным сглаживанием."""
         logits = self.predict(input_data)
         arr = np.nan_to_num(logits.astype(np.float32), nan=0.0, posinf=1e6, neginf=-1e6)
@@ -228,11 +228,15 @@ class ONNXModelInference:
             return np.all(row >= -1e-6) and np.all(row <= 1.0 + 1e-6) and abs(row.sum() - 1.0) < 1e-3
 
         if looks_like_probabilities(arr):
-            # Если выход уже похож на вероятности, все равно применяем температурное сглаживание
-            # чтобы избежать чрезмерной уверенности
+            # Если выход уже похож на вероятности, применяем более сильное сглаживание
             probs = arr
-            # Добавляем небольшой шум для предотвращения 100% уверенности
-            probs = probs * (1 - epsilon) + epsilon / probs.shape[1]
+            # Применяем температурное сглаживание даже к вероятностям
+            t = max(1e-6, float(temperature))
+            # Преобразуем обратно в логиты для применения температуры
+            logits_from_probs = np.log(probs + 1e-8)
+            stable_logits = logits_from_probs - np.max(logits_from_probs, axis=1, keepdims=True)
+            exp_logits = np.exp(stable_logits / t)
+            probs = exp_logits / np.sum(exp_logits, axis=1, keepdims=True)
         else:
             # Применяем температурное сглаживание к логитам
             t = max(1e-6, float(temperature))
@@ -241,14 +245,27 @@ class ONNXModelInference:
             exp_logits = np.exp(stable_logits / t)
             probs = exp_logits / np.sum(exp_logits, axis=1, keepdims=True)
 
-            # Добавляем небольшой шум для предотвращения 100% уверенности
-            probs = probs * (1 - epsilon) + epsilon / probs.shape[1]
+        # Добавляем более сильный шум для предотвращения 100% уверенности
+        probs = probs * (1 - epsilon) + epsilon / probs.shape[1]
 
-        # Нормируем на всякий случай
-        probs = np.clip(probs, 0.0, 1.0)
+        # Нормируем и ограничиваем значения
+        probs = np.clip(probs, 1e-6, 1.0 - 1e-6)  # Предотвращаем 0 и 1
         row_sum = probs.sum(axis=1, keepdims=True)
         row_sum[row_sum == 0] = 1.0
         probs = probs / row_sum
+
+        # Дополнительное сглаживание для предотвращения экстремальных значений
+        max_prob = np.max(probs, axis=1, keepdims=True)
+        min_prob = np.min(probs, axis=1, keepdims=True)
+        
+        # Если максимальная вероятность слишком высока, применяем дополнительное сглаживание
+        smoothing_mask = max_prob > 0.95
+        if np.any(smoothing_mask):
+            # Применяем более сильное сглаживание
+            probs[smoothing_mask] = probs[smoothing_mask] * 0.8 + 0.2 / probs.shape[1]
+            # Нормируем заново
+            row_sum = probs.sum(axis=1, keepdims=True)
+            probs = probs / row_sum
 
         return probs
 

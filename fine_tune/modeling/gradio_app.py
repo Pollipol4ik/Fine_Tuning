@@ -9,6 +9,8 @@ from typing import Optional, Tuple
 import json
 import typer
 from loguru import logger
+import os
+import socket
 
 # Подавляем лишние предупреждения
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -115,18 +117,21 @@ class ImageClassificationWebApp:
             processed_image = self.preprocess_image(image)
 
             # Получаем вероятности с умеренным температурным сглаживанием из ONNX-инференса
-            probabilities = self.onnx_inference.predict_proba(processed_image, temperature=2.0)
+            probabilities = self.onnx_inference.predict_proba(processed_image, temperature=1.5)
             probs_row = probabilities[0]
 
             # Индекс и значение максимальной вероятности
             predicted_class_idx = int(np.argmax(probs_row))
             max_prob = float(probs_row[predicted_class_idx])
 
-            predicted_label = f"🏷️ {self.config.data.class_names[predicted_class_idx]}"
+            # Форматируем предсказание с реалистичной вероятностью
+            confidence_percent = max_prob * 100
+            predicted_label = f"🏷️ {self.config.data.class_names[predicted_class_idx]} ({confidence_percent:.1f}%)"
 
-            # Возвращаем реальные вероятности по классам
+            # Для компонента gr.Label должны возвращаться вероятности в диапазоне [0,1]
+            # Он сам отобразит их в процентах. Округлим до 4 знаков для стабильного UI.
             class_probabilities = {
-                class_name: float(probs_row[i])
+                class_name: float(np.round(probs_row[i], 4))
                 for i, class_name in enumerate(self.config.data.class_names)
             }
 
@@ -244,12 +249,44 @@ class ImageClassificationWebApp:
         """Запускает Gradio приложение"""
         interface = self.create_interface()
         
-        logger.info(f"Запускаем Gradio приложение на {server_name}:{server_port}")
+        # Определяем желаемый порт: приоритет у переменной окружения GRADIO_SERVER_PORT
+        env_port = os.getenv("GRADIO_SERVER_PORT")
+        desired_port = server_port
+        if env_port:
+            try:
+                desired_port = int(env_port)
+            except ValueError:
+                logger.warning(f"Некорректное значение GRADIO_SERVER_PORT='{env_port}', используем {server_port}")
+
+        def is_port_free(host: str, port: int) -> bool:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    s.bind((host, port))
+                except OSError:
+                    return False
+            return True
+
+        port_to_use = desired_port
+        if not is_port_free(server_name, port_to_use):
+            # Ищем свободный порт в диапазоне [desired_port, desired_port+100]
+            found = False
+            for candidate in range(desired_port, desired_port + 101):
+                if is_port_free(server_name, candidate):
+                    port_to_use = candidate
+                    found = True
+                    break
+            if not found:
+                raise OSError(f"Cannot find empty port in range: {desired_port}-{desired_port+100}")
+            if port_to_use != desired_port:
+                logger.warning(f"Порт {desired_port} занят, используем ближайший свободный порт {port_to_use}")
+
+        logger.info(f"Запускаем Gradio приложение на {server_name}:{port_to_use}")
         
         interface.launch(
             share=share,
             server_name=server_name,
-            server_port=server_port,
+            server_port=port_to_use,
             **kwargs
         )
 
