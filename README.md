@@ -1,148 +1,105 @@
-# Fine_Tuning — Transfer Learning для классификации изображений амфибий
+# Fine_Tuning — transfer learning и локальный инференс ONNX
 
-Проект для дообучения предварительно обученных моделей из библиотеки `timm` с использованием transfer learning для классификации изображений ящериц, лягушек и змей. Включает экспериментирование с архитектурами, аугментацию, экспорт в ONNX и веб-интерфейс на Gradio.
+Проект демонстрирует полный цикл решения задачи классификации изображений (ящерица, лягушка, змея): сбор и описание данных, эксперименты с двумя семействами моделей `timm`, обучение с аугментациями, воспроизводимость, экспорт лучшей модели в ONNX и локальное приложение на Gradio.
 
-## 🚀 Основные возможности
+## 🚀 Что внутри
+- **Датасет**: собственные изображения ≥3 классов, ≥30 на класс; описание и структура данных.
+- **Модели из разных семейств**: например, ResNet и EfficientNet (можно заменить на любые из `timm`).
+- **Transfer learning**: заморозка/разморозка слоёв, аугментации `albumentations`.
+- **Эксперименты**: ноутбук с подбором гиперпараметров, кривыми обучения, accuracy и матрицами ошибок.
+- **Воспроизводимость**: единая конфигурация на датаклассах и фиксированные сиды.
+- **Экспорт ONNX** и **локальный Gradio**-инференс на CPU.
 
-- **Transfer Learning**: Дообучение моделей (ResNet, EfficientNet) из `timm`
-- **Стратегии замораживания**: Замораживание/размораживание backbone
-- **Аугментация данных**: Albumentations для train/val/test конвейеров
-- **Эксперименты**: Jupyter-ноутбук для сравнения моделей и гиперпараметров
-- **Экспорт в ONNX**: Конвертация и проверка ONNX
-- **Веб-интерфейс**: Gradio-приложение для инференса
-- **Воспроизводимость**: Единая конфигурация и фиксированный seed
-
-## 📁 Структура проекта
-
+## 📁 Структура репозитория
 ```
-├── Makefile
 ├── README.md
 ├── requirements.txt
-├── pyproject.toml
-│
 ├── data/
-│   └── raw/
-│       └── amphibians/
-│           ├── lizard/  # изображения ящериц 
-│           ├── frog/    # изображения лягушек
-│           └── snake/   # изображения змей
-│
-├── models/              # чекпоинты .pth, экспорт .onnx, summary.json
-│
+│   ├── README.md              # описание набора данных
+│   └── raw/amphibians/
+│       ├── lizard/
+│       ├── frog/
+│       └── snake/
+├── models/                    # *.pth, *.onnx, training_summary.json, артефакты
 ├── notebooks/
-│   └── model_comparison_experiments.ipynb
-│
+│   └── fine_tuning_experiments.ipynb
 └── fine_tune/
-    ├── __init__.py
-    ├── config/
-    │   ├── base.py
-    │   ├── dataset_config.py
-    │   ├── augmentation_config.py
-    │   ├── model_config.py
-    │   ├── training_config.py
-    │   ├── experiment_config.py
-    │   └── project_config.py
-    ├── dataset.py              # Datasets и DataLoader'ы
+    ├── config/                # дата-классы конфигураций
+    ├── dataset.py             # Dataset и конвейеры аугментаций
     └── modeling/
-        ├── training/
-        │   ├── cli.py          # CLI для обучения (Typer)
-        │   └── trainer.py      # Класс тренера
-        ├── models/             # ResNet/EfficientNet и фабрика моделей
-        ├── onnx_export.py      # Экспорт и верификация ONNX
-        └── gradio_app.py       # Веб-приложение Gradio
+        ├── training/          # тренер и CLI для обучения
+        ├── onnx_export.py     # экспорт и проверка ONNX
+        └── gradio_app.py      # локальное приложение Gradio
 ```
 
-## 🛠️ Установка и настройка
+## 🧪 Данные
+- Сырые изображения раскладываются по папкам классов: `data/raw/amphibians/{lizard,frog,snake}`.
+- Предобработка: `Resize(H,W)` и `Normalize(mean,std)` — те же параметры используются и при инференсе в Gradio, чтобы избежать рассинхронизации.
+- Допустимые форматы: `.jpg`, `.jpeg`, `.png`.
 
-### 1) Клонирование и окружение
+## 🔁 Воспроизводимость
+Все генераторы случайных чисел фиксируются через конфигурацию: Python `random`, NumPy и PyTorch. Конфигурацию проекта собирает датакласс `ProjectConfiguration`, откуда параметры подтягиваются и в обучение, и в инференс.
+
+## 🛠 Установка
 ```bash
 git clone <repository-url>
 cd Fine_tuner
 python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS/Linux
-# source venv/bin/activate
-```
-
-### 2) Установка зависимостей
-```bash
+venv\\Scripts\\activate  # Windows
+# source venv/bin/activate # Linux/macOS
 pip install -r requirements.txt
 ```
 
-### 3) Подготовка датасета амфибий
-Разместите изображения по классам в `data/raw/amphibians`:
-```
-data/raw/amphibians/
-├── lizard/
-├── frog/
-└── snake/
-```
-Допустимые расширения: `.jpg`, `.jpeg`, `.png`.
-
-При необходимости можно сгенерировать структуру папок:
+## ▶️ Обучение и оценка
+Запуск через CLI в `fine_tune/modeling/training/cli.py`:
 ```bash
-python -m fine_tune.dataset create-sample-data
-```
-
-## ▶️ Обучение
-Запуск обучения через CLI (Typer) из `fine_tune/modeling/training/cli.py`:
-```bash
-# Базовый запуск с конфигурацией по умолчанию
+# Обучение по умолчанию
 python -m fine_tune.modeling.training.cli
 
-# Указать конкретную модель (как в timm)
-python -m fine_tune.modeling.training.cli --model-name "resnet50.a1_in1k"
+# Выбор модели из timm и стратегия заморозки
+python -m fine_tune.modeling.training.cli --model-name "resnet50.a1_in1k" --freezing-strategy partial
 
-# Указать конфиг (yaml) при наличии и стратегию заморозки
-python -m fine_tune.modeling.training.cli --config-path path/to/config.yaml --freezing-strategy partial
+# Задать YAML-конфиг (параметры на датаклассах)
+python -m fine_tune.modeling.training.cli --config-path path/to/config.yaml
 ```
-Результаты и сводка сохраняются в `models/` (например, `training_summary.json`, `*.pth`).
+После обучения в `models/` сохраняются: чекпоинты `*.pth`, кривые обучения, `training_summary.json` (с указанием лучшей модели и метрик), а также матрицы ошибок.
 
-## 📦 Экспорт модели в ONNX
+## 📦 Экспорт в ONNX
 ```bash
-# Экспорт лучшего чекпоинта модели в ONNX
 python -m fine_tune.modeling.onnx_export export-model --model-name resnet50.a1_in1k --input-size 3,224,224
 ```
-Файл будет сохранён как `models/resnet50.a1_in1k_best.onnx`.
+Экспорт создаст `models/<model_name>_best.onnx` и проверит корректность формы и инференса.
 
-## 🌐 Запуск веб-приложения Gradio
+## 🌐 Локальный инференс (Gradio)
 ```bash
-# Автопоиск лучшей ONNX модели по summary
+# Автоматический поиск лучшей модели по training_summary.json
 python -m fine_tune.modeling.gradio_app launch-app --host 127.0.0.1 --port 7860
 
-# Явно указать путь к ONNX
-python -m fine_tune.modeling.gradio_app launch-app --model-path models/resnet50.a1_in1k_best.onnx
+# Либо указать путь к ONNX явно
+python -m fine_tune.modeling.gradio_app launch-app --model-path models/<model_name>_best.onnx
 ```
-Откройте браузер и перейдите на `http://127.0.0.1:7860`.
+Особенности инференса:
+- Предобработка изображений идентична обучению (resize + normalize из конфигурации).
+- Вероятности выводятся из softmax c температурным сглаживанием и малым ε, исключающим насыщение 0/100%. Поэтому в UI не должны появляться ровно 100%.
 
-## 🔬 Экспериментирование (Jupyter)
+## 🔬 Ноутбук с экспериментами
 ```bash
-jupyter lab notebooks/model_comparison_experiments.ipynb
+jupyter lab notebooks/fine_tuning_experiments.ipynb
 ```
+Содержит: сравнение минимум двух семейств `timm`, кривые обучения, accuracy и confusion matrix, подбор гиперпараметров и выводы.
 
+## 📊 Результаты
+- Метрики: Accuracy (основная), а также Precision/Recall/F1 при необходимости.
+- Матрицы ошибок и кривые обучения сохраняются в `models/`.
+- Резюме экспериментов и лучшей модели — `models/training_summary.json`.
 
-## ⚙️ Конфигурация
-Конфиг собирается из датаклассов:
-```python
-from fine_tune.config import ProjectConfiguration
-config = ProjectConfiguration()
-config.data.batch_size = 32
-config.training.learning_rate = 1e-3
-config.model.model_names = ["resnet50.a1_in1k", "efficientnet_b0.ra_in1k"]
-```
-Ключевые блоки: `DatasetConfiguration`, `DataAugmentationConfiguration`, `ModelConfiguration`, `TrainingConfiguration`, `ExperimentConfiguration`.
+## 📎 ТЗ — соответствие пунктам
+- Структурированный репозиторий с отдельной папкой для приложения и экспериментов.
+- Два семейства моделей `timm`, transfer learning с аугментациями; стратегии заморозки описаны в ноутбуке.
+- Оценка эффективности: accuracy + confusion matrix, кривые обучения и логирование.
+- Воспроизводимость: фиксированные сиды и параметризация через датаклассы + CLI.
+- Экспорт лучшей модели в ONNX и локальный Gradio с совпадающей предобработкой.
+- Инструкции по установке/запуску приведены в README.
 
-## 📈 Метрики и результаты
-- **Accuracy**, **Precision/Recall/F1**, **Confusion Matrix**
-- Кривые обучения сохраняются в `models/*_learning_curves.png`
-- Сводка лучших моделей — `models/training_summary.json`
-
-## 🔧 Makefile (опционально)
-```bash
-make install            # Установка зависимостей
-make train              # Обучение (если настроено)
-make export-onnx-resnet # Экспорт ONNX для ResNet
-make export-onnx-efficientnet # Экспорт ONNX для EfficientNet
-make launch-app         # Запуск Gradio
-```
+## ⚖️ Лицензия и оригинальность
+Данные собраны самостоятельно; использование чужих изображений для обучения запрещено. При отсутствии GPU рекомендуется выбрать более лёгкие модели и меньше эпох. За вдумчивый анализ и оригинальные аугментации можно получить бонус.

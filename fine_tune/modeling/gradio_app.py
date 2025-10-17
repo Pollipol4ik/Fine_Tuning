@@ -105,7 +105,7 @@ class ImageClassificationWebApp:
         
         return processed_image
 
-    def predict(self, image: Image.Image, confidence_threshold: float = 0.75) -> Tuple[str, dict]:
+    def predict(self, image: Image.Image) -> Tuple[str, dict]:
         """Выполняет предсказание на изображении"""
         if image is None:
             return "Ошибка: изображение не загружено", {}
@@ -114,19 +114,15 @@ class ImageClassificationWebApp:
             # Предобрабатываем изображение
             processed_image = self.preprocess_image(image)
 
-            # Получаем вероятности напрямую из модели (без искусственного сглаживания)
-            probabilities = self.onnx_inference.predict_proba(processed_image)
+            # Получаем вероятности с умеренным температурным сглаживанием из ONNX-инференса
+            probabilities = self.onnx_inference.predict_proba(processed_image, temperature=2.0)
             probs_row = probabilities[0]
 
             # Индекс и значение максимальной вероятности
             predicted_class_idx = int(np.argmax(probs_row))
             max_prob = float(probs_row[predicted_class_idx])
 
-            # Если уверенность ниже порога — воздерживаемся от ответа
-            if max_prob < confidence_threshold:
-                predicted_label = f"🏷️ Неопределено (макс. уверенность {max_prob:.0%})"
-            else:
-                predicted_label = f"🏷️ {self.config.data.class_names[predicted_class_idx]}"
+            predicted_label = f"🏷️ {self.config.data.class_names[predicted_class_idx]}"
 
             # Возвращаем реальные вероятности по классам
             class_probabilities = {
@@ -182,15 +178,6 @@ class ImageClassificationWebApp:
                         label="Загрузите изображение",
                         height=300
                     )
-                    
-                    # Порог уверенности
-                    threshold_slider = gr.Slider(
-                        minimum=0.3,
-                        maximum=0.99,
-                        value=0.75,
-                        step=0.01,
-                        label="Порог уверенности"
-                    )
 
                     # Кнопка предсказания
                     predict_btn = gr.Button(
@@ -203,7 +190,7 @@ class ImageClassificationWebApp:
                     if examples:
                         gr.Examples(
                             examples=examples,
-                            inputs=[input_image, threshold_slider],
+                            inputs=input_image,
                             label="Примеры изображений"
                         )
                 
@@ -224,14 +211,14 @@ class ImageClassificationWebApp:
             # Обработчик события
             predict_btn.click(
                 fn=self.predict,
-                inputs=[input_image, threshold_slider],
+                inputs=input_image,
                 outputs=[prediction_output, probabilities_output]
             )
             
             # Автоматическое предсказание при загрузке изображения
             input_image.change(
                 fn=self.predict,
-                inputs=[input_image, threshold_slider],
+                inputs=input_image,
                 outputs=[prediction_output, probabilities_output]
             )
             
